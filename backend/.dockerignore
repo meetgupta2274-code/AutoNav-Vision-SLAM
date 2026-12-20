@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/
+results/
+models/
+temp_*
+*.mp4
+tests/

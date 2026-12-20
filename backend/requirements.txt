@@ -1,0 +1,12 @@
+# Runtime dependencies of the AutoNav backend.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+pydantic>=2.6
+pydantic-settings>=2.3
+PyYAML>=6.0
+numpy>=1.26
+scipy>=1.11
+opencv-python>=4.9
+ultralytics>=8.3
+lap>=0.5.12          # needed by the ByteTrack tracker used for person IDs

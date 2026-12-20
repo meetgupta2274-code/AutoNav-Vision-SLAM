@@ -1,0 +1,9 @@
+# TUM RGB-D benchmark, Freiburg 3 sequences (images are already undistorted).
+name: tum_fr3
+width: 640
+height: 480
+fx: 535.4
+fy: 539.2
+cx: 320.1
+cy: 247.6
+dist: [0.0, 0.0, 0.0, 0.0, 0.0]

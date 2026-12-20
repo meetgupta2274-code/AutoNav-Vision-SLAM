@@ -1,33 +1,32 @@
 # Python
 myenv/
 venv/
+.venv/
 __pycache__/
 *.py[cod]
-*$py.class
+.pytest_cache/
+.ruff_cache/
 
 # Environment
 .env
 .env.*
 
-# Node (for frontend)
+# Node (frontend)
 frontend/node_modules/
 frontend/dist/
-frontend/.npm/
 
-# Application Specific Data
+# Runtime data: datasets, uploads, results, model weights
+backend/data/*
+!backend/data/README.md
+backend/results/
+backend/models/*.pt
 backend/temp_*
-backend/*.pt
-backend/yolo11n.pt
 *.mp4
 *.avi
 *.mkv
-*.png
-*.jpg
-*.jpeg
-!Jupyter-Notebook/test5.png
-!Jupyter-Notebook/test.mp4
+*.mov
 
-# Jupyter Notebook Checkpoints
+# Jupyter
 .ipynb_checkpoints/
 
 # IDE and OS

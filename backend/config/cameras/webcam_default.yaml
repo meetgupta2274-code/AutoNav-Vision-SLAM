@@ -1,0 +1,8 @@
+# Uncalibrated laptop/USB webcam: focal length guessed from a 60 degree
+# horizontal field of view. Run scripts/calibrate_camera.py for real values
+# and save them as a new profile (e.g. config/cameras/my_webcam.yaml).
+name: webcam_default
+width: 640
+height: 480
+hfov_deg: 60.0
+calibrated: false

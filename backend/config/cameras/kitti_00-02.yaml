@@ -1,0 +1,9 @@
+# KITTI odometry sequences 00-02, left grey camera (rectified).
+name: kitti_00-02
+width: 1241
+height: 376
+fx: 718.856
+fy: 718.856
+cx: 607.1928
+cy: 185.2157
+dist: [0.0, 0.0, 0.0, 0.0, 0.0]

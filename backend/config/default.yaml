@@ -1,0 +1,54 @@
+# AutoNav Vision SLAM - default configuration.
+# Every value can be overridden with an environment variable, for example
+#   AUTONAV_SOURCE__TYPE=webcam  AUTONAV_PERCEPTION__ENABLED=false
+# or by pointing AUTONAV_CONFIG at another YAML file.
+
+server:
+  host: 0.0.0.0
+  port: 8000
+  cors_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
+  data_dir: data
+  max_upload_mb: 500
+  keep_uploads: 5
+  autostart: true
+
+source:
+  type: synthetic        # synthetic | webcam | video | images | tum
+  camera: synthetic      # profile in config/cameras/
+  path: null             # for video/images/tum: path under data_dir
+  index: 0               # webcam index
+  loop: false
+  realtime: true
+  processing_width: 640
+
+perception:
+  enabled: true
+  model_path: models/yolo11n.pt
+  confidence: 0.35
+  target_classes: [person]
+  every_n_frames: 2
+
+slam:
+  n_features: 1500
+  min_tracked: 30
+  kf_max_frames: 20
+  ba_window: 8
+
+planning:
+  enabled: true
+  replan_every_n_frames: 5
+  w_confidence: 0.6
+  w_path: 0.3
+  w_distance: 0.1
+  grid_cells: 100
+
+stream:
+  jpeg_quality: 80
+  max_fps: 20
+  telemetry_hz: 10
+  map_hz: 2
+  map_max_points: 8000
+
+logging:
+  level: INFO
+  json_format: false

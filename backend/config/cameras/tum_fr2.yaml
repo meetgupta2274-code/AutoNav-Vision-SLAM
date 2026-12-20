@@ -1,0 +1,9 @@
+# TUM RGB-D benchmark, Freiburg 2 sequences (published calibration).
+name: tum_fr2
+width: 640
+height: 480
+fx: 520.908620
+fy: 521.007327
+cx: 325.141442
+cy: 249.701764
+dist: [0.231222, -0.784899, -0.003257, -0.000105, 0.917205]
