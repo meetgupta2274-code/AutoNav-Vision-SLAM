@@ -19,6 +19,7 @@ from ..planning.navigator import NavigationPlan, Navigator, NavigatorConfig
 from ..planning.occupancy import OccupancyConfig
 from ..slam.camera import PinholeCamera
 from ..slam.local_mapping import LocalMappingConfig
+from ..slam.loop_closing import LoopClosingConfig
 from ..slam.system import SlamConfig, SlamResult, SlamSystem
 from ..viz.overlay import draw_overlay
 from .sources import (
@@ -61,6 +62,7 @@ def _slam_config(s: Settings) -> SlamConfig:
         kf_max_frames=c.kf_max_frames,
         lost_reset_frames=c.lost_reset_frames,
         local_mapping=LocalMappingConfig(ba_window=c.ba_window, ba_iterations=c.ba_iterations),
+        loop_closing=LoopClosingConfig(enabled=c.loop_closing, consistency=c.loop_consistency),
     )
 
 
@@ -240,6 +242,7 @@ class Pipeline:
         play_start: tuple[float, float] | None = None  # (wall time, media time) for real-time pacing
         last_src: FrameSource | None = None
         force_plan = False
+        loop_flash_until = -1
         dynamic = set(st.perception.dynamic_classes)
         while not self._stop.is_set():
             force_plan = self._apply_commands() or force_plan  # kept until a frame is planned
@@ -314,7 +317,20 @@ class Pipeline:
             last_t = now
             fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps > 0 and dt > 0 else (1.0 / dt if dt > 0 else 0.0)
             floor_y = self.navigator.grid.floor_y if self.navigator.grid is not None else None
-            overlay = draw_overlay(frame, result, camera, dets, plan, floor_y, fps, st.stream.draw_keypoints, dynamic)
+            if result.loop_event is not None:
+                loop_flash_until = frame_i + 45  # show 'LOOP CLOSED' for about 1.5 s
+            overlay = draw_overlay(
+                frame,
+                result,
+                camera,
+                dets,
+                plan,
+                floor_y,
+                fps,
+                st.stream.draw_keypoints,
+                dynamic,
+                loop_flash=frame_i < loop_flash_until,
+            )
             ok, buf = cv2.imencode(".jpg", overlay, [cv2.IMWRITE_JPEG_QUALITY, st.stream.jpeg_quality])
             telemetry = self._telemetry(result, camera, dets, plan, fps)
             with self.state.lock:
@@ -365,6 +381,9 @@ class Pipeline:
                 "orientation_ypr_deg": ypr,
                 "distance_travelled": round(travelled, 3),
                 "resets": slam.n_resets if slam else 0,
+                "loops_closed": r.n_loops,
+                "loop_closing": bool(slam and slam.loop_closer.active),
+                "last_loop": slam.loop_closer.events[-1].to_dict() if slam and slam.loop_closer.events else None,
             },
             "perception": {
                 "enabled": self.detector is not None,
@@ -390,6 +409,7 @@ class Pipeline:
             "colors": snap["colors"].ravel().tolist(),
             "keyframes": [[*np.round(T[:3, 3], 4).tolist(), *_forward(T)] for T in kfs],
             "trajectory": np.round(snap["trajectory"], 4).ravel().tolist(),
+            "loops": np.round(snap["loops"], 4).ravel().tolist(),
             "current": current,
             "grid": self.navigator.grid.to_dict() if self.navigator.grid is not None else None,
             "plan": plan.to_dict() if plan is not None else None,

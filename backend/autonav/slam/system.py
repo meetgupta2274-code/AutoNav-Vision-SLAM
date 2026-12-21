@@ -29,6 +29,7 @@ from .frame import Frame
 from .geometry import camera_center, invert_pose, make_pose, orthonormalize, project_world
 from .initializer import Initializer
 from .local_mapping import LocalMapper, LocalMappingConfig
+from .loop_closing import LoopCloser, LoopClosingConfig, LoopEvent
 from .map import KeyFrame, Map
 from .matching import match_descriptors, search_by_projection
 from .optimizer import optimize_pose
@@ -60,7 +61,12 @@ class SlamConfig:
     kf_tracked_ratio: float = 0.75
     reloc_keyframes: int = 30  # most recent keyframes tried during relocalisation
     lost_reset_frames: int = 90  # start a new map after this many lost frames
+    # A monocular map starts weak (little parallax). Once a few keyframes have seen the
+    # first points from more angles, one global BA fixes the early poses and scale.
+    early_global_ba_at: tuple[int, ...] = (5, 10)
+    early_global_ba_iterations: int = 20
     local_mapping: LocalMappingConfig = field(default_factory=LocalMappingConfig)
+    loop_closing: LoopClosingConfig = field(default_factory=LoopClosingConfig)
 
 
 @dataclass
@@ -78,6 +84,8 @@ class SlamResult:
     map_version: int
     tracked_xyz: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))  # world points of tracked keypoints
     tracked_uv: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))  # their raw (image) pixels
+    loop_event: LoopEvent | None = None  # set on the frame whose keyframe closed a loop
+    n_loops: int = 0
 
     @property
     def n_tracked(self) -> int:
@@ -101,6 +109,7 @@ class SlamSystem:
         )
         self.map = Map()
         self.mapper = LocalMapper(self.map, self.K, self.cfg.local_mapping)
+        self.loop_closer = LoopCloser(self.map, self.K, self.mapper, self.cfg.loop_closing)
         self.initializer = Initializer(
             self.K,
             self.cfg.init_min_matches,
@@ -117,6 +126,7 @@ class SlamSystem:
         self.n_resets += 1
         self.map.clear()
         self.mapper.reset()
+        self.loop_closer.reset()
         self.initializer.reset()
         self._reset_state()
 
@@ -127,6 +137,7 @@ class SlamSystem:
     def process_frame(self, frame: Frame) -> SlamResult:
         t0 = time.perf_counter()
         is_kf = False
+        self._loop_event = None
         if self.state == TrackingState.NOT_INITIALIZED:
             self._initialize(frame)
         else:
@@ -147,6 +158,8 @@ class SlamSystem:
             map_version=self.map.version,
             tracked_xyz=xyz[valid],
             tracked_uv=frame.keypoints_raw[idx[valid]],
+            loop_event=self._loop_event,
+            n_loops=len(self.loop_closer.events),
         )
 
     def trajectory(self) -> list[tuple[float, np.ndarray]]:
@@ -175,6 +188,7 @@ class SlamSystem:
         self.ref_kf: KeyFrame | None = None
         self.last_kf_frame_id = -1
         self.lost_count = 0
+        self._loop_event: LoopEvent | None = None
         self._trajectory: list[tuple[float, int, np.ndarray]] = []
 
     # ---------------------------------------------------------- initialisation
@@ -214,6 +228,8 @@ class SlamSystem:
         frame.T_cw = kf1.T_cw.copy()
         frame.point_ids = kf1.point_ids.copy()
         self.mapper.recent_points = list(self.map.points)
+        self.loop_closer.process(kf0)  # registers them in the place-recognition database
+        self.loop_closer.process(kf1)
         self.ref_kf = kf1
         self.last_kf_frame_id = frame.id
         self.last_frame = frame
@@ -439,10 +455,28 @@ class SlamSystem:
         kf = self.map.add_keyframe(frame)
         kf.point_ids = frame.point_ids.copy()
         self.mapper.process(kf)
+        if len(self.map.keyframes) in self.cfg.early_global_ba_at:
+            self._early_global_ba()
+        self._loop_event = self.loop_closer.process(kf)
+        if self._loop_event is not None:
+            # The map moved under us: re-find the next frame by matching the keyframe,
+            # not with a velocity measured in the old (drifted) frame.
+            self.velocity = None
         frame.T_cw = kf.T_cw.copy()
         frame.point_ids = kf.point_ids.copy()
         self.ref_kf = kf
         self.last_kf_frame_id = frame.id
+
+    def _early_global_ba(self) -> None:
+        with self.map.lock:
+            cams = sorted(self.map.keyframes.values(), key=lambda k: k.id)
+            fixed = np.array([k.id == cams[0].id for k in cams])
+            pids = {p for p, mp in self.map.points.items() if len(mp.observations) >= 2}
+            if len(pids) >= 10:
+                self.mapper.run_bundle_adjustment(
+                    cams, fixed, pids, self.cfg.early_global_ba_iterations, "early global BA"
+                )
+                self.map.version += 1
 
     # ---------------------------------------------------------------- snapshots
     def snapshot(self, max_points: int = 8000) -> dict:
@@ -470,6 +504,11 @@ class SlamSystem:
                 else np.zeros((0, 3))
             )
             version = self.map.version
+            loops = [
+                [*self.map.keyframes[e.keyframe_id].center, *self.map.keyframes[e.loop_keyframe_id].center]
+                for e in self.loop_closer.events
+                if e.keyframe_id in self.map.keyframes and e.loop_keyframe_id in self.map.keyframes
+            ]
         traj = self.trajectory()
         return {
             "version": version,
@@ -477,6 +516,7 @@ class SlamSystem:
             "colors": colors,
             "all_points": all_positions,
             "point_origins": origins,
+            "loops": np.array(loops).reshape(-1, 6),
             "keyframe_poses": kf_poses,
             "trajectory": np.array([T[:3, 3] for _, T in traj]) if traj else np.zeros((0, 3)),
         }

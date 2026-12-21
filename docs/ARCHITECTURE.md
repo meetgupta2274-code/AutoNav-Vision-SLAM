@@ -65,6 +65,10 @@ backend/
       initializer.py   two-view start (Essential matrix or Homography)
       optimizer.py     pose-only optimisation + bundle adjustment
       local_mapping.py new points, culling, fusion, local BA
+      vocabulary.py    ORB bag of visual words + keyframe database (place recognition)
+      sim3.py          similarity transforms and the robust Sim3 solver
+      pose_graph.py    Sim3 pose-graph optimisation
+      loop_closing.py  loop detection, verification and correction
       system.py        tracking state machine; the public SlamSystem API
     perception/      YOLO detector, dynamic mask, 3-D localisation of people
     planning/        occupancy grid, A*, target scoring (Navigator)
@@ -73,7 +77,7 @@ backend/
     sim/             synthetic textured room with exact ground truth
     api/             FastAPI app and request schemas
     config.py        typed settings (YAML + environment variables)
-  config/            default.yaml and camera profiles (config/cameras/*.yaml)
+  config/            default.yaml, camera profiles (cameras/*.yaml), ORB vocabulary (vocabulary/orb_vocab.npz)
   scripts/           calibrate, render, run offline, evaluate, download dataset
   tests/             pytest suite (unit tests + end-to-end SLAM test)
 frontend/            React + Vite + Tailwind + three.js dashboard
@@ -117,6 +121,17 @@ Then: two keyframes are created, bundle adjustment refines them, and the scale
 is normalised (median depth = 1). Pure rotation is rejected on purpose: it has
 no parallax, so depth would be wrong.
 
+**Lesson learned (mirrored start).** A homography has a two-fold ambiguity: a
+mirrored motion explains the dominant plane as well as the true one, and its
+wrong rotation even creates *fake* parallax. Early versions picked it, built a
+mirrored first map, and tracking later "snapped" to the truth (a sudden 4x scale
+jump). Now candidates from **both** models are scored on **all** matches with the
+95 % reprojection bound; only points with real parallax may veto by depth sign;
+and if two clearly different motions survive, the system waits for more motion.
+On a flat-looking start (TUM fr1_xyz: a desk seen from above) this means waiting
+about 4 s; with a 3-D scene and sideways motion it starts in about 0.5 s.
+`tests/test_initializer.py` reproduces the bug from rendered frames.
+
 ### 4.3 Tracking (`system.py`)
 Per frame, in this order:
 1. **Motion model**: predict the pose with constant velocity
@@ -156,7 +171,44 @@ For each new keyframe:
    system (6 × number of free keyframes) is solved. Observations that are
    still bad afterwards are removed.
 
-### 4.6 A bug worth knowing about (rotation drift)
+### 4.6 Loop closing (`loop_closing.py`)
+Small errors add up while the camera moves (**drift**), including the scale,
+because a single camera cannot measure it. When the camera comes back to a
+place it saw long ago, loop closing removes the accumulated drift:
+
+1. **Recognise the place** (`vocabulary.py`). Every keyframe becomes a
+   *bag of visual words*: each ORB descriptor is replaced by its nearest word
+   from a 4 096-word vocabulary (k-majority clustering of ORB descriptors,
+   trained by `scripts/train_vocabulary.py`, stored in
+   `config/vocabulary/orb_vocab.npz`), weighted by TF-IDF. An inverted index
+   finds old keyframes that share many words. Candidates must score at least
+   as well as the keyframe's own neighbours, must not be recent or covisible,
+   and the same place must come back for **3 keyframes in a row**.
+2. **Verify the geometry** (`sim3.py`). Map points of the two keyframes are
+   matched, and a **Sim3** (rotation, translation *and scale*) that maps the
+   drifted side onto the old side is found with RANSAC (3-point Umeyama), then
+   refined on the **reprojection error in both keyframes** (like ORB-SLAM's
+   `OptimizeSim3`). The refinement matters: a 3-D fit is bent by the large
+   depth errors of far points. More matches are then searched by projection;
+   at least 40 are needed to accept the loop.
+3. **Correct** (`loop_closing.py`, `pose_graph.py`).
+   * the current keyframe and its recent neighbours (and their points) are moved by the Sim3;
+   * duplicate points of the two visits are merged (keeping the older ones);
+   * a **pose-graph optimisation** over all keyframes in Sim3 (7 DoF per
+     keyframe) spreads the correction along the whole trajectory. Edges: the
+     spanning tree and strong covisibility links (measured before the
+     correction) plus the new loop links;
+   * every map point is moved with its reference keyframe, then a **global
+     bundle adjustment** (10 iterations) polishes poses and points together.
+
+Because frames are stored relative to their keyframe, the whole saved
+trajectory follows the correction automatically.
+
+The SLAM also runs one **global BA when the map reaches 5 and 10 keyframes**:
+the first map of a single camera is weak (little parallax), and this settles
+the early poses before mistakes spread.
+
+### 4.7 A bug worth knowing about (rotation drift)
 Multiplying rotation matrices again and again slowly breaks orthonormality.
 `invert_pose` uses Rᵀ as the inverse, so the motion model amplified the error
 every frame (we saw ~1.5× growth per frame and a 0.6 m error). All pose updates
@@ -217,49 +269,50 @@ Another file can be used with `AUTONAV_CONFIG=path/to/file.yaml`.
 
 ## 9. Testing and evaluation
 
-* `pytest -m "not slow"` — 27 unit tests: geometry, matching, both optimisers
-  (with outliers), initialisation (and refusal of pure rotation), A*, the
-  occupancy grid, the person localiser, config and the API (including upload
-  validation and path-traversal protection).
-* `pytest -m slow` — renders 110 frames of the synthetic room and runs the full
-  SLAM; it must stay initialised, never reset, track ≥ 90 % of frames and keep
-  ATE below 2 % of the path length.
+* `pytest -m "not slow"` — 32 unit tests: geometry, matching, both optimisers
+  (with outliers), initialisation (pure rotation refused, mirrored start never
+  chosen), Sim3 solver, pose graph, place recognition, A*, the occupancy grid,
+  the person localiser, config and the API (upload validation, path traversal).
+* `pytest -m slow` — two full runs on rendered images: 110 frames of the room
+  (ATE < 2 % of the path) and 1.1 laps of the 40 m corridor (the loop must be
+  found, no resets, ATE < 6 cm; it is about 9 cm without loop closing).
 * `scripts/run_slam.py` + `scripts/evaluate_trajectory.py` — the standard
   metrics (ATE RMSE after Sim(3) alignment, RPE over 1 s) on TUM RGB-D or the
   rendered room.
 
-Measured with `scripts/run_slam.py` on the real **TUM RGB-D freiburg1_xyz**
-sequence (798 frames, hand-held, 8.0 m of motion, camera profile `tum_fr1`):
+Measured with `scripts/run_slam.py` (all numbers: ATE RMSE after Sim(3)
+alignment, RPE over 1 s; "loop off" = `--no-loop`):
 
-| Metric | Result |
-|---|---|
-| frames tracked | 796 / 798 (2 for initialisation), 0 resets |
-| keyframes / map points | 66 / 3 035 |
-| ATE RMSE (Sim(3)-aligned) | **2.5 cm** (0.31 % of the path), max 14 cm |
-| RPE over 1 s | 3.6 cm |
-| time per frame | median 116 ms, p95 823 ms (keyframes) on a throttled laptop CPU |
+| Sequence | Frames tracked | Loop off: ATE (max) | Loop on: ATE (max) | Loops |
+|---|---|---|---|---|
+| **TUM fr1_xyz** (real, hand-held, 7.0 m tracked) | 677 / 798 ¹ | 1.05 cm (3.1) | **1.01 cm** (3.4) | 1 |
+| Synthetic room (300 frames, 5.3 m) | 296 / 300 | — | **0.57 cm** (5.2) | 0 ² |
+| Corridor, side camera (1 000 frames, 40.5 m) | 986 / 1 000 | 9.3 cm (24) | **3.6 cm** (6.5) | 1 |
+| Corridor, side camera, "cheap camera" ³ | 986 / 1 000 | 13.2 cm (37) | **3.1 cm** (6.9) | 1 |
+| Corridor, forward camera, "cheap camera" ³ | 978 / 1 000 | 15.0 cm (40) | **4.8 cm** (11.2) | 1 |
 
-For comparison, the published C++ ORB-SLAM reaches about 0.9 cm on this
-sequence; it also has loop closure and global BA, which this project does not
-have yet. Errors are largest for forward/backward motion, which a single camera
-observes less well than sideways motion.
+¹ the first ~4 s are a flat desk: initialisation waits until the motion is unambiguous.
+² the room is small: old keyframes stay in view, so tracking never drifts away from them (nothing to close).
+³ `--features 600 --noise 8`: fewer features and pixel noise, to force drift.
 
-Measured with `scripts/run_slam.py` on the rendered room (300 frames, one full
-5.28 m loop): **ATE RMSE 1.0 cm (0.19 % of the path)**, RPE (1 s) 1.1 cm,
-297 / 300 frames tracked (the first 3 are initialisation), 20 keyframes,
-2 418 map points, no resets, median 49 ms per frame (p95 284 ms, the keyframes).
+For comparison, the published C++ ORB-SLAM reaches about 0.9 cm on fr1_xyz.
+Normal frames take 20–70 ms on a laptop CPU (depends on the scene and on CPU
+throttling); a keyframe adds local BA; a loop correction takes 1.5–10 s.
 
 ## 10. Known limitations and next steps
 
-1. **No loop closure** — drift is not corrected when a place is revisited.
-   Next step: bag-of-words place recognition (DBoW-style) + pose-graph
-   optimisation.
+1. **Slow start on flat scenes** — when the first view is mostly one plane, the
+   initialisation waits (seconds) until the motion is unambiguous, instead of
+   risking a mirrored map. Moving sideways in front of a 3-D scene starts it fast.
 2. **Local mapping runs on the tracking thread** — keyframe frames take longer
    (~250 ms on a laptop CPU vs ~35–60 ms for normal frames). Next step: a
    separate mapping thread like ORB-SLAM, with care for map locking.
 3. **Monocular scale** is unknown and slowly drifts; an IMU or a depth camera
    would fix it.
-4. **No keyframe culling** — memory grows with the length of the run.
+4. **No keyframe culling** — memory grows with the length of the run. Loop
+   correction (pose graph + global BA) also takes longer as the map grows
+   (1.5–10 s for 50–80 keyframes on a laptop CPU, during which tracking waits).
+   Next step: run loop correction and global BA in a background thread.
 5. The floor model assumes the camera started roughly level.
 6. The AR path in the camera view has no occlusion test (it is drawn over
    objects that stand in front of the floor).

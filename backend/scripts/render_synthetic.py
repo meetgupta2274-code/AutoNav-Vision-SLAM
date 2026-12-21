@@ -1,6 +1,10 @@
-"""Render the synthetic room as a TUM-format dataset (images + exact ground truth).
+"""Render a synthetic world as a TUM-format dataset (images + exact ground truth).
 
-    python scripts/render_synthetic.py --frames 600 --out data/datasets/synthetic_room
+    python scripts/render_synthetic.py --frames 300 --out data/datasets/synthetic_room
+    python scripts/render_synthetic.py --world corridor --frames 1000 --out data/datasets/synthetic_corridor
+
+``room`` is the small demo room (one loop); ``corridor`` walks 1.1 times around a
+square corridor, so the start is seen again after a long time (loop closure test).
 
 Then run and evaluate it like any TUM sequence:
     python scripts/run_slam.py --tum data/datasets/synthetic_room --camera synthetic
@@ -17,20 +21,26 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from autonav.config import camera_profile_path  # noqa: E402
-from autonav.sim.room import SyntheticRoom, demo_trajectory  # noqa: E402
+from autonav.sim.room import SyntheticRoom, corridor_trajectory, corridor_world, demo_trajectory  # noqa: E402
 from autonav.slam import PinholeCamera  # noqa: E402
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--frames", type=int, default=600)
+    ap.add_argument("--world", choices=["room", "corridor"], default="room")
+    ap.add_argument("--frames", type=int, default=300)
+    ap.add_argument("--look", type=float, default=0.0, help="corridor: camera yaw offset from walking direction (deg)")
     ap.add_argument("--fps", type=float, default=30.0)
     ap.add_argument("--out", type=Path, default=Path("data/datasets/synthetic_room"))
     args = ap.parse_args()
 
     camera = PinholeCamera.from_yaml(camera_profile_path("synthetic"))
-    room = SyntheticRoom(camera)
-    poses = demo_trajectory(args.frames)
+    if args.world == "corridor":
+        room = corridor_world(camera)
+        poses = corridor_trajectory(args.frames, look_offset_deg=args.look)
+    else:
+        room = SyntheticRoom(camera)
+        poses = demo_trajectory(args.frames)
     (args.out / "rgb").mkdir(parents=True, exist_ok=True)
     rgb_lines = ["# timestamp filename"]
     gt_lines = ["# timestamp tx ty tz qx qy qz qw"]

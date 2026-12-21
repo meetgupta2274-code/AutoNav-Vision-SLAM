@@ -37,6 +37,7 @@ def draw_overlay(
     fps: float,
     draw_keypoints: bool = True,
     dynamic_labels: set[str] | None = None,
+    loop_flash: bool = False,
 ) -> np.ndarray:
     img = image.copy()
     dynamic_labels = dynamic_labels or set()
@@ -86,6 +87,7 @@ def draw_overlay(
         (f"tracked {result.n_tracked}/{len(result.keypoints)}", (230, 230, 230)),
         (f"map {result.n_map_points} pts  {result.n_keyframes} KFs", (230, 230, 230)),
         (f"{fps:.1f} FPS  {result.process_ms:.0f} ms", (230, 230, 230)),
+        (f"loops closed {result.n_loops}", (0, 215, 255) if result.n_loops else (200, 200, 200)),
     ]
     if plan is not None:
         lines.append((f"nav {plan.status}", (0, 140, 255) if plan.status == "PATH_FOUND" else (200, 200, 200)))
@@ -93,6 +95,12 @@ def draw_overlay(
     cv2.rectangle(img, (6, 6), (230, 6 + panel_h), (0, 0, 0), -1)
     for i, (text, color) in enumerate(lines):
         cv2.putText(img, text, (14, 24 + 18 * i), FONT, 0.48, color, 1, cv2.LINE_AA)
+    if loop_flash:
+        text = "LOOP CLOSED - drift corrected"
+        (tw, th), _ = cv2.getTextSize(text, FONT, 0.8, 2)
+        x = (img.shape[1] - tw) // 2
+        cv2.rectangle(img, (x - 10, 14), (x + tw + 10, 24 + th), (0, 0, 0), -1)
+        cv2.putText(img, text, (x, 18 + th), FONT, 0.8, (0, 215, 255), 2, cv2.LINE_AA)
     if not camera.calibrated:
         _label(img, "camera not calibrated: scale/pose approximate", (10, img.shape[0] - 10), (0, 190, 240), 0.42)
     return img

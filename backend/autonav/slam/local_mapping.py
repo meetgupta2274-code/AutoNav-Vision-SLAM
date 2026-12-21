@@ -207,7 +207,6 @@ class LocalMapper:
         fixed_ids = sorted(fixed_counts, key=lambda k: -fixed_counts[k])[: self.cfg.ba_max_fixed]
 
         cams = local + [self.map.keyframes[k] for k in fixed_ids if k in self.map.keyframes]
-        cam_index = {k.id: i for i, k in enumerate(cams)}
         fixed = np.array([k.id not in local_ids for k in cams])
         first_kf = min(self.map.keyframes)
         fixed |= np.array([k.id == first_kf for k in cams])  # keep the world frame anchored
@@ -215,7 +214,13 @@ class LocalMapper:
             return
         if not fixed.any():
             fixed[-1] = True
+        self.run_bundle_adjustment(cams, fixed, point_ids, self.cfg.ba_iterations, "local BA")
 
+    def run_bundle_adjustment(
+        self, cams: list[KeyFrame], fixed: np.ndarray, point_ids: set[int], iterations: int, label: str
+    ) -> None:
+        """Optimise the given keyframes (except the fixed ones) and points; drop bad observations."""
+        cam_index = {k.id: i for i, k in enumerate(cams)}
         pids = sorted(point_ids)
         pt_index = {p: i for i, p in enumerate(pids)}
         cam_idx, pt_idx, uv, sig2, obs_ref = [], [], [], [], []
@@ -240,7 +245,7 @@ class LocalMapper:
             uv=np.array(uv),
             sigma2=np.array(sig2),
         )
-        result = bundle_adjust(self.K, prob, max_iterations=self.cfg.ba_iterations)
+        result = bundle_adjust(self.K, prob, max_iterations=iterations)
 
         for i, k in enumerate(cams):
             if not fixed[i]:
@@ -257,7 +262,8 @@ class LocalMapper:
                 if len(mp.observations) < 2:
                     self.map.remove_point(pid)
         log.debug(
-            "local BA: %d kfs (%d fixed), %d points, cost %.1f -> %.1f",
+            "%s: %d kfs (%d fixed), %d points, cost %.1f -> %.1f",
+            label,
             len(cams),
             int(fixed.sum()),
             len(pids),

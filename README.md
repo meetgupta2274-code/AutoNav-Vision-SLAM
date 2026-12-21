@@ -20,11 +20,19 @@ Author: Meet Gupta
   the real camera position to the best person or to any point you click.
 * Streams everything to a **dashboard**: annotated video, 3-D point cloud with
   trajectory, occupancy grid with the path, and live telemetry.
+* **Loop closure**: recognises revisited places (ORB bag of words), measures the
+  drift with a Sim3 (including scale), merges the map and corrects the whole
+  trajectory (Sim3 pose graph + global BA).
 * Comes with a **synthetic textured room** that has exact ground truth, so it can
   be tested and demonstrated without a camera.
 
-Accuracy on the real **TUM RGB-D freiburg1_xyz** benchmark (798 frames, 8.0 m of hand-held motion): **ATE RMSE 2.5 cm (0.31 % of the path)**, 796 / 798 frames tracked, no resets (published C++ ORB-SLAM: about 0.9 cm on the same sequence).
-On the synthetic room (300 frames, one full 5.3 m loop, `scripts/run_slam.py`): **ATE RMSE 1.0 cm (0.19 % of the path)**, 99 % of frames tracked, no resets, median 49 ms per frame on a laptop CPU.
+Accuracy (ATE after Sim(3) alignment):
+
+* **TUM RGB-D fr1_xyz** (real camera): **1.0 cm** (published C++ ORB-SLAM: ~0.9 cm).
+* Synthetic 40 m corridor loop: **9.3 cm → 3.6 cm** with loop closure
+  (simulated cheap camera: 13.2 → 3.1 cm).
+* Synthetic room: 0.6 cm over 5.3 m.
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how every part works.
 
 ## Quick start (Windows, local)
@@ -75,20 +83,21 @@ the container, so use the demo room, a dataset or an uploaded video there.
 ```powershell
 cd backend
 python scripts\render_synthetic.py                       # synthetic room with ground truth
+python scripts\render_synthetic.py --world corridor --look 45 --frames 1000 --out data\datasets\synthetic_corridor_side   # 40 m loop
 python scripts\download_tum.py freiburg1_xyz             # TUM RGB-D benchmark (~0.4 GB)
 python scripts\run_slam.py --tum data\datasets\rgbd_dataset_freiburg1_xyz --camera tum_fr1
 python scripts\evaluate_trajectory.py data\datasets\rgbd_dataset_freiburg1_xyz\groundtruth.txt results\trajectory_tum.txt --plot results\ate.png
 ```
 
-`run_slam.py` prints ATE / RPE automatically when the sequence has a
+Add `--no-loop` to `run_slam.py` to compare with loop closing switched off. `run_slam.py` prints ATE / RPE automatically when the sequence has a
 `groundtruth.txt`. Datasets in `backend/data/` also appear under **Dataset** in the dashboard.
 
 ## Tests and quality
 
 ```powershell
 cd backend
-..\myenv\Scripts\python -m pytest -m "not slow"   # 27 unit tests, ~5 s
-..\myenv\Scripts\python -m pytest -m slow         # full SLAM on rendered images vs ground truth
+..\myenv\Scripts\python -m pytest -m "not slow"   # 32 unit tests, ~10 s
+..\myenv\Scripts\python -m pytest -m slow         # full SLAM runs on rendered images (room + 40 m loop) vs ground truth
 ..\myenv\Scripts\python -m ruff check autonav tests scripts
 cd ..\frontend; npm run lint; npm run build
 ```
@@ -112,8 +121,8 @@ legacy/    version 1 (college project): notebook and the first FastAPI backend
 
 ## Limitations
 
-No loop closure yet; local mapping runs on the tracking thread; monocular scale
-is relative (map units). Details and next steps are in the
+Local mapping and loop correction run on the tracking thread (a loop correction
+pauses tracking for a few seconds); monocular scale is relative (map units). Details and next steps are in the
 [architecture document](docs/ARCHITECTURE.md#10-known-limitations-and-next-steps).
 
 ## License

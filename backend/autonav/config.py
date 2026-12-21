@@ -69,6 +69,8 @@ class SlamSettings(BaseModel):
     lost_reset_frames: int = 90
     ba_window: int = 8
     ba_iterations: int = 15
+    loop_closing: bool = True  # recognise revisited places and remove drift
+    loop_consistency: int = 3  # keyframes in a row that must agree on a loop
 
 
 class PlanningSettings(BaseModel):

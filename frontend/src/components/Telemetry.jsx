@@ -1,4 +1,4 @@
-import { Activity, Crosshair, Gauge, Layers, MapPin, Navigation, Users, Waypoints } from 'lucide-react'
+import { Activity, Crosshair, Gauge, Layers, MapPin, Navigation, RefreshCcw, Users, Waypoints } from 'lucide-react'
 
 const STATE_STYLE = {
   OK: 'text-emerald-400 bg-emerald-400/10 border-emerald-400/30',
@@ -60,6 +60,22 @@ export default function Telemetry({ data }) {
         <div>x {fmt(pos?.[0], 3)} · y {fmt(pos?.[1], 3)} · z {fmt(pos?.[2], 3)}</div>
         <div>yaw {fmt(ypr?.[0], 1)}° · pitch {fmt(ypr?.[1], 1)}° · roll {fmt(ypr?.[2], 1)}°</div>
         <div className="text-gray-400">travelled {fmt(slam.distance_travelled, 2)} · resets {slam.resets ?? 0}</div>
+      </div>
+
+      <div className="bg-white/5 rounded-xl border border-white/5 p-3 font-mono text-xs space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-2 text-gray-400"><RefreshCcw className="w-4 h-4 text-yellow-400" /> LOOP CLOSING</span>
+          <span className={slam.loops_closed ? 'text-yellow-400' : 'text-gray-400'}>
+            {slam.loop_closing === false ? 'off' : `${slam.loops_closed ?? 0} closed`}
+          </span>
+        </div>
+        {slam.last_loop ? (
+          <div className="text-gray-300">
+            last: KF {slam.last_loop.keyframe_id} ↔ KF {slam.last_loop.loop_keyframe_id} · scale {fmt(slam.last_loop.scale, 3)} · moved {fmt(slam.last_loop.translation, 3)}
+          </div>
+        ) : (
+          <div className="text-gray-500">Revisit a place seen earlier to remove drift.</div>
+        )}
       </div>
 
       <div className="bg-white/5 rounded-xl border border-white/5 p-3 text-xs">

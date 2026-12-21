@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
@@ -160,6 +161,31 @@ def _huber_cost(chi2: np.ndarray, behind: np.ndarray) -> float:
     return float(rho.sum() + 1e6 * np.count_nonzero(behind))
 
 
+def _inv3(A: np.ndarray) -> np.ndarray:
+    """Inverse of many 3x3 matrices (N,3,3) by the adjugate formula.
+
+    np.linalg.inv on thousands of tiny matrices pays LAPACK/thread overhead per
+    matrix; this closed form is pure vectorised arithmetic and much faster.
+    """
+    a, b, c = A[:, 0, 0], A[:, 0, 1], A[:, 0, 2]
+    d, e, f = A[:, 1, 0], A[:, 1, 1], A[:, 1, 2]
+    g, h, i = A[:, 2, 0], A[:, 2, 1], A[:, 2, 2]
+    co = np.empty_like(A)
+    co[:, 0, 0] = e * i - f * h
+    co[:, 0, 1] = c * h - b * i
+    co[:, 0, 2] = b * f - c * e
+    co[:, 1, 0] = f * g - d * i
+    co[:, 1, 1] = a * i - c * g
+    co[:, 1, 2] = c * d - a * f
+    co[:, 2, 0] = d * h - e * g
+    co[:, 2, 1] = b * g - a * h
+    co[:, 2, 2] = a * e - b * d
+    det = a * co[:, 0, 0] + b * co[:, 1, 0] + c * co[:, 2, 0]
+    if np.any(np.abs(det) < 1e-300):
+        raise np.linalg.LinAlgError("singular 3x3 block")
+    return co / det[:, None, None]
+
+
 def _add_blocks(n: int, idx: np.ndarray, blocks: np.ndarray) -> np.ndarray:
     """Sum per-observation blocks into per-variable blocks (fast np.add.at)."""
     out = np.zeros((n,) + blocks.shape[1:])
@@ -217,24 +243,29 @@ def bundle_adjust(K: np.ndarray, prob: BAProblem, max_iterations: int = 15) -> B
         for _ in range(6):
             Vd = V + lam * (V * np.eye(3)) + 1e-9 * np.eye(3)
             try:
-                Vinv = np.linalg.inv(Vd)
+                Vinv = _inv3(Vd)
             except np.linalg.LinAlgError:
                 lam *= 10
                 continue
             if n_var:
-                p_rows = (np.arange(n_pts)[:, None, None] * 3 + np.arange(3)[None, :, None]).repeat(3, axis=2)
-                p_cols = (np.arange(n_pts)[:, None, None] * 3 + np.arange(3)[None, None, :]).repeat(3, axis=1)
-                Vinv_s = csr_matrix((Vinv.ravel(), (p_rows.ravel(), p_cols.ravel())), shape=(3 * n_pts, 3 * n_pts))
+                # Schur complement S = U - W V^-1 W^T. W V^-1 is formed per observation
+                # (each W block times its point's V^-1), then one sparse product.
+                WV = np.einsum("nij,njk->nik", Wobs, Vinv[prob.pt_idx[has_var]])
+                WV_s = csr_matrix((WV.ravel(), (w_rows.ravel(), w_cols.ravel())), shape=W.shape)
                 Ud = U + lam * (U * np.eye(6))
-                S = -(W @ Vinv_s @ W.T).toarray()
+                S = -(WV_s @ W.T).toarray()
                 for i in range(n_var):
                     S[6 * i : 6 * i + 6, 6 * i : 6 * i + 6] += Ud[i]
-                WVg = W @ (Vinv_s @ gp.ravel())
-                try:
-                    dc = np.linalg.solve(S + 1e-9 * np.eye(6 * n_var), -gc.ravel() + WVg)
-                except np.linalg.LinAlgError:
-                    lam *= 10
-                    continue
+                WVg = W @ np.einsum("pij,pj->pi", Vinv, gp).ravel()
+                rhs = -gc.ravel() + WVg
+                try:  # S is symmetric positive definite: Cholesky is fast and stable
+                    dc = cho_solve(cho_factor(S + 1e-9 * np.eye(6 * n_var)), rhs)
+                except (np.linalg.LinAlgError, ValueError):
+                    try:
+                        dc = np.linalg.solve(S + 1e-9 * np.eye(6 * n_var), rhs)
+                    except np.linalg.LinAlgError:
+                        lam *= 10
+                        continue
                 dp = -np.einsum("pij,pj->pi", Vinv, gp + (W.T @ dc).reshape(n_pts, 3))
                 new_poses = poses.copy()
                 for i, c in enumerate(var):

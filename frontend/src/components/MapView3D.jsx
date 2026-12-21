@@ -45,6 +45,12 @@ function triples(flat) {
 
 export default function MapView3D({ map, path }) {
   const traj = useMemo(() => (map ? triples(map.trajectory) : []), [map])
+  const loops = useMemo(() => {
+    const out = []
+    const flat = map?.loops || []
+    for (let i = 0; i + 5 < flat.length; i += 6) out.push([flat.slice(i, i + 3), flat.slice(i + 3, i + 6)])
+    return out
+  }, [map])
   const floorY = map?.grid?.floor_y ?? null
   const pathPts = useMemo(
     () => (path && path.length > 1 && floorY !== null ? path.map(([x, z]) => [x, floorY, z]) : null),
@@ -73,6 +79,9 @@ export default function MapView3D({ map, path }) {
             )}
             {map && map.points.length > 0 && <PointCloud points={map.points} colors={map.colors} />}
             {traj.length > 1 && <Line points={traj} color="#34d399" lineWidth={2} />}
+            {loops.map((pair, i) => (
+              <Line key={`loop-${i}`} points={pair} color="#facc15" lineWidth={3} />
+            ))}
             {map?.keyframes.map((k, i) => (
               <CameraMarker key={i} position={k.slice(0, 3)} forward={k.slice(3, 6)} color="#6366f1" size={0.03} />
             ))}
@@ -86,6 +95,7 @@ export default function MapView3D({ map, path }) {
       <div className="px-4 py-2 text-[11px] font-mono text-gray-500 flex gap-4 border-t border-white/10">
         <span><span className="text-emerald-400">━</span> trajectory</span>
         <span><span className="text-indigo-400">●</span> keyframes</span>
+        <span><span className="text-yellow-400">━</span> loop</span>
         <span><span className="text-orange-400">●</span> camera / path</span>
         <span className="ml-auto">drag to orbit · scroll to zoom</span>
       </div>

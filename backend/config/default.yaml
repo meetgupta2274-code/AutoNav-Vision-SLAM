@@ -33,6 +33,8 @@ slam:
   min_tracked: 30
   kf_max_frames: 20
   ba_window: 8
+  loop_closing: true      # recognise revisited places and remove drift (needs config/vocabulary/orb_vocab.npz)
+  loop_consistency: 3     # keyframes in a row that must agree before a loop is accepted
 
 planning:
   enabled: true

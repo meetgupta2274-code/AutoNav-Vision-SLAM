@@ -28,6 +28,7 @@ from autonav.logging_setup import setup_logging  # noqa: E402
 from autonav.pipeline.runner import trajectory_to_tum  # noqa: E402
 from autonav.pipeline.sources import VideoFileSource, tum_source  # noqa: E402
 from autonav.slam import PinholeCamera, SlamConfig, SlamSystem  # noqa: E402
+from autonav.slam.loop_closing import LoopClosingConfig  # noqa: E402
 
 
 def main() -> None:
@@ -40,6 +41,9 @@ def main() -> None:
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--out", type=Path, default=Path("results"))
     ap.add_argument("--show", action="store_true", help="show the keypoints while running")
+    ap.add_argument("--no-loop", action="store_true", help="switch loop closing off (for comparison)")
+    ap.add_argument("--features", type=int, default=1500, help="ORB features per frame")
+    ap.add_argument("--noise", type=float, default=0.0, help="add Gaussian pixel noise (simulate a cheap camera)")
     args = ap.parse_args()
     setup_logging("INFO")
     log = logging.getLogger("run_slam")
@@ -60,8 +64,12 @@ def main() -> None:
         if args.width and frame.shape[1] != args.width:
             s = args.width / frame.shape[1]
             frame = cv2.resize(frame, (args.width, round(frame.shape[0] * s)), interpolation=cv2.INTER_AREA)
+        if args.noise > 0:
+            noise = np.random.default_rng(n).normal(0, args.noise, frame.shape)
+            frame = np.clip(frame + noise, 0, 255).astype(np.uint8)
         if slam is None:
-            slam = SlamSystem(profile.scaled_to(frame.shape[1], frame.shape[0]), SlamConfig())
+            cfg = SlamConfig(n_features=args.features, loop_closing=LoopClosingConfig(enabled=not args.no_loop))
+            slam = SlamSystem(profile.scaled_to(frame.shape[1], frame.shape[0]), cfg)
         r = slam.process_image(frame, ts)
         states[r.state.value] += 1
         times.append(r.process_ms)
@@ -98,6 +106,7 @@ def main() -> None:
         "keyframes": len(slam.map.keyframes),
         "map_points": len(slam.map.points),
         "resets": slam.n_resets,
+        "loops_closed": [e.to_dict() for e in slam.loop_closer.events],
         "ms_per_frame_median": round(float(np.median(t_arr)), 1),
         "ms_per_frame_p95": round(float(np.percentile(t_arr, 95)), 1),
         "wall_time_s": round(time.perf_counter() - t_start, 1),
