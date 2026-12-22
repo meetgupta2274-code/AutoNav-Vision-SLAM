@@ -1,23 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
-import { Camera, Database, Download, Play, RotateCcw, Sparkles, UploadCloud } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Camera, Database, Download, Play, RefreshCw, RotateCcw, Smartphone, Sparkles, Square, UploadCloud } from 'lucide-react'
 import { api } from '../lib/api'
 
 const TYPES = [
   { id: 'synthetic', label: 'Demo room', icon: Sparkles, camera: 'synthetic' },
   { id: 'webcam', label: 'Webcam', icon: Camera, camera: 'webcam_default' },
+  { id: 'ip', label: 'Phone', icon: Smartphone, camera: 'webcam_default' },
   { id: 'dataset', label: 'Dataset', icon: Database, camera: 'tum_fr1' },
 ]
 
 const btn = 'flex items-center gap-2 px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-sm transition-all active:scale-95 disabled:opacity-40'
 const select = 'bg-[#111827] border border-white/10 rounded-lg px-2 py-2 text-sm'
+const PHONE_URL_KEY = 'autonav.phoneUrl'
 
-export default function SourceControls({ onMessage }) {
+export default function SourceControls({ onMessage, running }) {
   const [type, setType] = useState('synthetic')
   const [cameras, setCameras] = useState([])
   const [camera, setCamera] = useState('synthetic')
   const [datasets, setDatasets] = useState([])
   const [dataset, setDataset] = useState('')
+  const [webcams, setWebcams] = useState(null) // null = not scanned yet
   const [webcamIndex, setWebcamIndex] = useState(0)
+  const [phoneUrl, setPhoneUrl] = useState(() => localStorage.getItem(PHONE_URL_KEY) || '')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef(null)
 
@@ -28,6 +32,16 @@ export default function SourceControls({ onMessage }) {
       if (r.items.length) setDataset(JSON.stringify(r.items[0]))
     }).catch(() => {})
   }, [])
+
+  const scanWebcams = useCallback(() => {
+    setWebcams(null)
+    api.devices()
+      .then((r) => {
+        setWebcams(r.webcams)
+        if (r.webcams.length && !r.webcams.some((w) => w.index === Number(webcamIndex))) setWebcamIndex(r.webcams[0].index)
+      })
+      .catch(() => setWebcams([]))
+  }, [webcamIndex])
 
   const run = async (fn, okText) => {
     setBusy(true)
@@ -44,6 +58,7 @@ export default function SourceControls({ onMessage }) {
   const chooseType = (t) => {
     setType(t.id)
     setCamera(t.camera)
+    if (t.id === 'webcam' && webcams === null) scanWebcams()
   }
 
   const apply = () => {
@@ -52,8 +67,13 @@ export default function SourceControls({ onMessage }) {
       const item = JSON.parse(dataset)
       return run(() => api.setSource({ type: item.type, path: item.path, camera }), `Playing ${item.path}`)
     }
+    if (type === 'ip') {
+      if (!phoneUrl.trim()) return onMessage({ kind: 'error', text: 'Enter the address shown in the IP Webcam app, e.g. http://192.168.1.5:8080' })
+      localStorage.setItem(PHONE_URL_KEY, phoneUrl.trim())
+      return run(() => api.setSource({ type: 'ip', url: phoneUrl.trim(), camera }), 'Connecting to the phone camera...')
+    }
     const src = type === 'webcam' ? { type, index: Number(webcamIndex), camera } : { type, camera }
-    return run(() => api.setSource(src), `Switched to ${type}`)
+    return run(() => api.setSource(src), `Switched to ${type === 'webcam' ? `camera ${webcamIndex}` : type}`)
   }
 
   const upload = (e) => {
@@ -75,8 +95,24 @@ export default function SourceControls({ onMessage }) {
       </div>
 
       {type === 'webcam' && (
-        <input type="number" min="0" value={webcamIndex} onChange={(e) => setWebcamIndex(e.target.value)}
-               className={`${select} w-16`} title="Webcam index" />
+        <div className="flex items-center gap-1">
+          <select value={webcamIndex} onChange={(e) => setWebcamIndex(Number(e.target.value))} className={select} title="Camera on this computer">
+            {webcams === null && <option value={webcamIndex}>searching cameras...</option>}
+            {webcams !== null && webcams.length === 0 && <option value={0}>no camera found</option>}
+            {(webcams || []).map((w) => (
+              <option key={w.index} value={w.index}>
+                {w.name}{w.width ? ` (${w.width}x${w.height})` : ''}{w.in_use ? ' - in use' : ''}
+              </option>
+            ))}
+          </select>
+          <button className={`${btn} px-2`} onClick={scanWebcams} title="Search for cameras again (e.g. after plugging in a USB camera)">
+            <RefreshCw className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+      {type === 'ip' && (
+        <input value={phoneUrl} onChange={(e) => setPhoneUrl(e.target.value)} placeholder="http://192.168.1.5:8080"
+               className={`${select} w-56`} title="Address shown in the phone's IP Webcam app (same Wi-Fi)" />
       )}
       {type === 'dataset' && (
         <select value={dataset} onChange={(e) => setDataset(e.target.value)} className={`${select} max-w-[220px]`}>
@@ -90,6 +126,10 @@ export default function SourceControls({ onMessage }) {
         {cameras.map((c) => <option key={c} value={c}>{c}</option>)}
       </select>
       <button className={btn} onClick={apply} disabled={busy}><Play className="w-4 h-4 text-emerald-400" /> Start</button>
+      <button className={btn} onClick={() => run(api.stop, 'Stopped - the run and its map were saved (see Runs)')} disabled={busy || !running}
+              title="Stop processing and turn the camera off; the map stays on screen and is saved">
+        <Square className="w-4 h-4 text-rose-400" /> Stop
+      </button>
 
       <label className={`${btn} cursor-pointer`} title="Upload a video (uses the selected camera profile)">
         <UploadCloud className="w-4 h-4 text-cyan-400" /> Upload

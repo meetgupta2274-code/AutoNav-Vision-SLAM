@@ -116,6 +116,21 @@ class LoopCloser:
         self._last_loop_kf = -(10**9)
 
     # ------------------------------------------------------------------ entry
+    def register(self, kf: KeyFrame) -> None:
+        """Add a keyframe to the place-recognition database without looking for loops."""
+        if self.vocabulary is None:
+            return
+        bow = self.vocabulary.transform(kf.descriptors)
+        self.bow[kf.id] = bow
+        self.db.add(kf.id, bow)
+
+    def place_candidates(self, descriptors: np.ndarray, n: int = 10) -> list[int]:
+        """Keyframes that look most like these descriptors (used for relocalisation)."""
+        if self.vocabulary is None or not self.db.vectors:
+            return []
+        bow = self.vocabulary.transform(descriptors)
+        return [k for k, _ in self.db.query(bow, exclude=set(), min_score=0.0)[:n]]
+
     def process(self, kf: KeyFrame) -> LoopEvent | None:
         if self.vocabulary is None:
             return None

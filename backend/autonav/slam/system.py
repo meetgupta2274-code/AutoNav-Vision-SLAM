@@ -189,6 +189,7 @@ class SlamSystem:
         self.last_kf_frame_id = -1
         self.lost_count = 0
         self._loop_event: LoopEvent | None = None
+        self.keep_map_when_lost = False  # True after loading a saved map
         self._trajectory: list[tuple[float, int, np.ndarray]] = []
 
     # ---------------------------------------------------------- initialisation
@@ -258,7 +259,11 @@ class SlamSystem:
             self.velocity = None
             self.state = TrackingState.LOST
             self.lost_count += 1
-            if len(self.map.keyframes) <= 5 or self.lost_count > self.cfg.lost_reset_frames:
+            # A loaded (saved) map is never thrown away automatically: wait until the
+            # camera sees a known place. A young map is restarted quickly instead.
+            if not self.keep_map_when_lost and (
+                len(self.map.keyframes) <= 5 or self.lost_count > self.cfg.lost_reset_frames
+            ):
                 self.reset()
             return False
 
@@ -354,7 +359,14 @@ class SlamSystem:
         return True
 
     def _relocalize(self, frame: Frame) -> bool:
-        kfs = sorted(self.map.keyframes.values(), key=lambda k: -k.id)[: self.cfg.reloc_keyframes]
+        # Candidates: keyframes that look like this frame (place recognition), then the most recent ones.
+        recent = sorted(self.map.keyframes.values(), key=lambda k: -k.id)[: self.cfg.reloc_keyframes]
+        similar = [
+            self.map.keyframes[k]
+            for k in self.loop_closer.place_candidates(frame.descriptors, 10)
+            if k in self.map.keyframes
+        ]
+        kfs = list({k.id: k for k in similar + recent}.values())
         for kf in kfs:
             frame.point_ids[:] = -1
             if not self._match_keyframe(frame, kf, min_matches=20):

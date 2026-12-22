@@ -24,6 +24,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from autonav.config import camera_profile_path  # noqa: E402
+from autonav.evaluation import evaluate  # noqa: E402
 from autonav.logging_setup import setup_logging  # noqa: E402
 from autonav.pipeline.runner import trajectory_to_tum  # noqa: E402
 from autonav.pipeline.sources import VideoFileSource, tum_source  # noqa: E402
@@ -113,8 +114,6 @@ def main() -> None:
     }
     gt = args.tum / "groundtruth.txt" if args.tum else None
     if gt is not None and gt.exists():
-        from evaluate_trajectory import evaluate
-
         metrics = evaluate(gt, traj_file)
         metrics.pop("_aligned")
         metrics.pop("_gt")

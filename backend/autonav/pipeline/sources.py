@@ -38,38 +38,46 @@ class FrameSource(ABC):
         return {"type": self.kind, "fps": self.fps, "finished": self.finished, "frames_read": self.frames_read}
 
 
-class WebcamSource(FrameSource):
-    """Reads in a background thread and always hands out the newest frame.
+class _LatestFrameSource(FrameSource):
+    """A live stream read in a background thread that always hands out the newest frame.
 
     Without this, OpenCV buffers frames while the SLAM is busy and the view
     lags further and further behind reality.
     """
 
-    kind = "webcam"
     is_live = True
 
-    def __init__(self, index: int = 0) -> None:
-        super().__init__()
-        backend = cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") and _is_windows() else cv2.CAP_ANY
-        self.cap = cv2.VideoCapture(index, backend)
-        if not self.cap.isOpened():
-            raise RuntimeError(f"Cannot open webcam {index}")
-        self.index = index
-        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+    def _start_reader(self) -> None:
         self._latest: tuple[np.ndarray, float] | None = None
         self._seq = 0
         self._consumed = 0
         self._cond = threading.Condition()
         self._running = True
-        self._thread = threading.Thread(target=self._reader, name="webcam-reader", daemon=True)
+        self.connected = True
+        self._thread = threading.Thread(target=self._reader, name=f"{self.kind}-reader", daemon=True)
         self._thread.start()
 
+    def _open(self) -> cv2.VideoCapture:  # pragma: no cover - overridden
+        raise NotImplementedError
+
     def _reader(self) -> None:
+        failures = 0
         while self._running:
             ok, frame = self.cap.read()
             if not ok:
-                time.sleep(0.01)
+                failures += 1
+                if failures > 50 and self.reconnect:
+                    self.connected = False
+                    log.warning("%s stream lost; reconnecting", self.kind)
+                    self.cap.release()
+                    time.sleep(2.0)
+                    self.cap = self._open()
+                    failures = 0
+                else:
+                    time.sleep(0.02)
                 continue
+            failures = 0
+            self.connected = True
             with self._cond:
                 self._latest = (frame, time.monotonic())
                 self._seq += 1
@@ -86,11 +94,108 @@ class WebcamSource(FrameSource):
 
     def close(self) -> None:
         self._running = False
-        self._thread.join(timeout=1.0)
+        self._thread.join(timeout=3.0)
         self.cap.release()
+
+
+class WebcamSource(_LatestFrameSource):
+    """A camera attached to this computer (0 = built-in, 1, 2 ... = USB cameras)."""
+
+    kind = "webcam"
+    reconnect = False
+
+    def __init__(self, index: int = 0) -> None:
+        super().__init__()
+        self.index = index
+        self.cap = self._open()
+        if not self.cap.isOpened():
+            raise RuntimeError(f"Cannot open webcam {index} (is another program using it?)")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+        self._start_reader()
+
+    def _open(self) -> cv2.VideoCapture:
+        backend = cv2.CAP_DSHOW if _is_windows() else cv2.CAP_ANY
+        return cv2.VideoCapture(self.index, backend)
 
     def describe(self) -> dict:
         return {**super().describe(), "index": self.index}
+
+
+class IpCameraSource(_LatestFrameSource):
+    """A network camera, e.g. a phone running the IP Webcam app (http://<phone-ip>:8080/video).
+
+    Lets the phone's back camera drive the SLAM while you walk around with it.
+    The stream reconnects by itself if Wi-Fi drops for a moment.
+    """
+
+    kind = "ip"
+    reconnect = True
+
+    def __init__(self, url: str, open_timeout_s: float = 8.0) -> None:
+        super().__init__()
+        self.url = url
+        self.open_timeout_s = open_timeout_s
+        self.cap = self._open()
+        if not self.cap.isOpened():
+            raise RuntimeError(
+                f"Cannot open {safe_url(url)}: check the address, that the phone app is started "
+                "and that phone and computer are on the same Wi-Fi"
+            )
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+        self._start_reader()
+
+    def _open(self) -> cv2.VideoCapture:
+        params = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(self.open_timeout_s * 1000), cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000]
+        return cv2.VideoCapture(self.url, cv2.CAP_FFMPEG, params)
+
+    def describe(self) -> dict:
+        return {**super().describe(), "url": safe_url(self.url), "connected": self.connected}
+
+
+def safe_url(url: str) -> str:
+    """URL without a password, for logs and the dashboard."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    if parts.password or parts.username:
+        host = parts.hostname or ""
+        if parts.port:
+            host += f":{parts.port}"
+        parts = parts._replace(netloc=host)
+    return urlunsplit(parts)
+
+
+def list_webcams(max_index: int = 4, in_use: int | None = None) -> list[dict]:
+    """Cameras that can be opened on this computer (index 0 is usually the built-in one).
+
+    The camera currently used by the pipeline cannot be opened twice, so it is
+    reported as in use instead of being probed.
+    """
+    found = []
+    backend = cv2.CAP_DSHOW if _is_windows() else cv2.CAP_ANY
+    previous = cv2.utils.logging.getLogLevel()
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # missing cameras are expected
+    try:
+        _probe(found, max_index, in_use, backend)
+    finally:
+        cv2.utils.logging.setLogLevel(previous)
+    return found
+
+
+def _probe(found: list[dict], max_index: int, in_use: int | None, backend: int) -> None:
+    for i in range(max_index + 1):
+        if i == in_use:
+            found.append({"index": i, "name": f"Camera {i}", "in_use": True})
+            continue
+        cap = cv2.VideoCapture(i, backend)
+        try:
+            if cap.isOpened():
+                ok, frame = cap.read()
+                if ok and frame is not None:
+                    h, w = frame.shape[:2]
+                    found.append({"index": i, "name": f"Camera {i}", "width": w, "height": h, "in_use": False})
+        finally:
+            cap.release()
 
 
 class VideoFileSource(FrameSource):

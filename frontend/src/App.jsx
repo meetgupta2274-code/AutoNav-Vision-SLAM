@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Cpu } from 'lucide-react'
+import { Cpu, History, Radio } from 'lucide-react'
 import VideoFeed from './components/VideoFeed'
 import Telemetry from './components/Telemetry'
 import MapView3D from './components/MapView3D'
 import OccupancyMap from './components/OccupancyMap'
 import SourceControls from './components/SourceControls'
+import RunsPage from './components/RunsPage'
 import useSocket from './hooks/useSocket'
 import { api } from './lib/api'
 
@@ -12,6 +13,8 @@ export default function App() {
   const { data: telemetry, connected } = useSocket('/ws/telemetry')
   const { data: map } = useSocket('/ws/map')
   const [message, setMessage] = useState(null)
+  const [page, setPage] = useState('live')
+  const running = Boolean(telemetry?.source) && !telemetry?.stopped
 
   useEffect(() => {
     if (!message) return
@@ -44,7 +47,16 @@ export default function App() {
             </p>
           </div>
         </div>
-        <SourceControls onMessage={setMessage} />
+        <div className="flex rounded-lg border border-white/10 overflow-hidden">
+          {[{ id: 'live', label: 'Live', icon: Radio }, { id: 'runs', label: 'Runs', icon: History }].map((t) => (
+            <button key={t.id} onClick={() => setPage(t.id)}
+                    className={`flex items-center gap-1.5 px-3 py-2 text-sm ${page === t.id ? 'bg-indigo-500/30 text-white' : 'bg-white/5 text-gray-300 hover:bg-white/10'}`}>
+              <t.icon className="w-4 h-4" /> {t.label}
+              {t.id === 'runs' && telemetry?.run_id ? <span className="text-[10px] text-emerald-300">#{telemetry.run_id}</span> : null}
+            </button>
+          ))}
+        </div>
+        <SourceControls onMessage={setMessage} running={running} />
       </header>
 
       {message && (
@@ -53,9 +65,15 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-grow p-5 grid grid-cols-1 xl:grid-cols-3 gap-5">
+      {page === 'runs' && (
+        <main className="flex-grow p-5">
+          <RunsPage onMessage={setMessage} sourceActive={running} />
+        </main>
+      )}
+
+      <main className={`flex-grow p-5 grid grid-cols-1 xl:grid-cols-3 gap-5 ${page === 'live' ? '' : 'hidden'}`}>
         <div className="xl:col-span-2 h-[460px]">
-          <VideoFeed src={api.videoUrl()} source={telemetry?.source} />
+          <VideoFeed src={api.videoUrl()} source={telemetry?.source} stopped={telemetry?.stopped} />
         </div>
         <div className="xl:row-span-2 xl:h-[925px]">
           <Telemetry data={telemetry} />

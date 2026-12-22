@@ -10,12 +10,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 
 from .. import __version__
 from ..config import Settings, SourceSettings, available_cameras, get_settings
 from ..logging_setup import setup_logging
 from ..pipeline.runner import Pipeline
+from ..pipeline.sources import list_webcams
 from .schemas import GoalRequest, HealthResponse, MessageResponse, SourceRequest
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             perception_enabled=pipeline.detector is not None,
             source=pipeline.source.describe() if pipeline.source else None,
             error=error,
+            database=pipeline.db.ping(),
+            run_id=pipeline.run_id,
+            stopped=pipeline.stopped,
         )
 
     @app.get("/api/status", tags=["status"])
@@ -140,7 +144,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except HTTPException:
             dest.unlink(missing_ok=True)
             raise
-        _prune_uploads(settings, keep=dest)
+        pipeline.db.add_upload(file.filename or dest.name, dest.name, size, camera)
+        pipeline.db.delete_uploads(_prune_uploads(settings, keep=dest))
         rel = dest.relative_to(settings.data_dir).as_posix()
         pipeline.switch_source(
             SourceSettings(
@@ -149,6 +154,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         log.info("Uploaded %s (%.1f MB) as %s", file.filename, size / 1e6, rel)
         return MessageResponse(message=f"processing {file.filename}")
+
+    @app.post("/api/stop", response_model=MessageResponse, tags=["control"])
+    def stop() -> MessageResponse:
+        """Stop processing and release the camera. The map stays visible and the run is saved."""
+        pipeline.request_stop()
+        return MessageResponse(message="stopped; the run and its map are being saved")
+
+    @app.get("/api/devices", tags=["config"])
+    def devices() -> dict:
+        """Cameras on this computer that can be opened (takes ~1 s: each index is tried)."""
+        in_use = None
+        if pipeline.source is not None and pipeline.source.kind == "webcam":
+            in_use = getattr(pipeline.source, "index", None)
+        return {"webcams": list_webcams(4, in_use=in_use)}
 
     @app.post("/api/slam/reset", response_model=MessageResponse, tags=["control"])
     def reset() -> MessageResponse:
@@ -181,6 +200,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pipeline.trajectory_tum(),
             headers={"Content-Disposition": 'attachment; filename="trajectory_tum.txt"'},
         )
+
+    # ------------------------------------------------------------ run history
+    @app.get("/api/runs", tags=["runs"])
+    def runs(limit: int = Query(50, ge=1, le=500)) -> dict:
+        return {"runs": pipeline.db.list_runs(limit), "current_run": pipeline.run_id}
+
+    def _run_or_404(run_id: int):
+        run = pipeline.db.get_run(run_id)
+        if run is None:
+            raise HTTPException(404, f"run {run_id} not found")
+        return run
+
+    @app.get("/api/runs/{run_id}", tags=["runs"])
+    def run_detail(run_id: int) -> dict:
+        return _run_or_404(run_id).to_dict()
+
+    @app.get("/api/runs/{run_id}/detections", tags=["runs"])
+    def run_detections(run_id: int, limit: int = Query(500, ge=1, le=5000)) -> dict:
+        _run_or_404(run_id)
+        return {"detections": pipeline.db.detections(run_id, limit)}
+
+    @app.get("/api/runs/{run_id}/trajectory", tags=["runs"])
+    def run_trajectory(run_id: int) -> FileResponse:
+        run = _run_or_404(run_id)
+        path = settings.runs_dir / run.trajectory_file if run.trajectory_file else None
+        if path is None or not path.exists():
+            raise HTTPException(404, "this run has no saved trajectory")
+        return FileResponse(path, media_type="text/plain", filename=f"run_{run_id}_trajectory_tum.txt")
+
+    @app.post("/api/runs/{run_id}/load_map", response_model=MessageResponse, tags=["runs"])
+    def run_load_map(run_id: int) -> MessageResponse:
+        """Load this run's saved map into the running SLAM; it relocalises when it sees a known place."""
+        _run_or_404(run_id)
+        try:
+            pipeline.request_map_load(run_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return MessageResponse(message=f"loading the map of run {run_id}; point the camera at a mapped place")
+
+    @app.delete("/api/runs/{run_id}", response_model=MessageResponse, tags=["runs"])
+    def run_delete(run_id: int) -> MessageResponse:
+        if run_id == pipeline.run_id:
+            raise HTTPException(409, "this run is still running; stop it first")
+        run = pipeline.db.delete_run(run_id)
+        if run is None:
+            raise HTTPException(404, f"run {run_id} not found")
+        for folder, name in ((settings.maps_dir, run.map_file), (settings.runs_dir, run.trajectory_file)):
+            if name:
+                (folder / name).unlink(missing_ok=True)
+        return MessageResponse(message=f"run {run_id} deleted")
 
     # ------------------------------------------------------------- websockets
     @app.websocket("/ws/telemetry")
@@ -226,11 +297,15 @@ def _check_inside_data(settings: Settings, rel: str) -> None:
         raise HTTPException(404, f"{rel} not found in the data folder")
 
 
-def _prune_uploads(settings: Settings, keep: Path) -> None:
+def _prune_uploads(settings: Settings, keep: Path) -> list[str]:
+    """Keep only the newest uploads; returns the names of the deleted files."""
     files = sorted(settings.upload_dir.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    deleted = []
     for old in files[settings.server.keep_uploads :]:
         if old != keep:
             try:
                 old.unlink()
+                deleted.append(old.name)
             except OSError:
                 log.warning("Could not delete old upload %s", old)
+    return deleted

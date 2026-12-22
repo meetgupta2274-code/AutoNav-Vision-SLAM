@@ -37,6 +37,13 @@ export const api = {
     return request('POST', `/api/upload?camera=${encodeURIComponent(camera)}`, form)
   },
   reset: () => request('POST', '/api/slam/reset'),
+  stop: () => request('POST', '/api/stop'),
+  devices: () => request('GET', '/api/devices'),
+  runs: (limit = 100) => request('GET', `/api/runs?limit=${limit}`),
+  runDetections: (id) => request('GET', `/api/runs/${id}/detections`),
+  loadMap: (id) => request('POST', `/api/runs/${id}/load_map`),
+  deleteRun: (id) => request('DELETE', `/api/runs/${id}`),
+  runTrajectoryUrl: (id) => `${API_BASE}/api/runs/${id}/trajectory`,
   setGoal: (x, z) => request('POST', '/api/navigation/goal', { x, z }),
   clearGoal: () => request('DELETE', '/api/navigation/goal'),
   videoUrl: () => `${API_BASE}/api/video_feed`,

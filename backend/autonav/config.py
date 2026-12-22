@@ -20,7 +20,7 @@ BASE_DIR = Path(__file__).resolve().parents[1]  # the backend/ folder
 DEFAULT_CONFIG = BASE_DIR / "config" / "default.yaml"
 CAMERA_DIR = BASE_DIR / "config" / "cameras"
 
-SourceType = Literal["synthetic", "webcam", "video", "images", "tum"]
+SourceType = Literal["synthetic", "webcam", "ip", "video", "images", "tum"]
 
 
 class ServerSettings(BaseModel):
@@ -31,12 +31,17 @@ class ServerSettings(BaseModel):
     max_upload_mb: int = 500
     keep_uploads: int = 5
     autostart: bool = True  # start the processing thread with the server
+    # Run history, detections and uploads. Empty = SQLite file <data_dir>/autonav.db;
+    # any SQLAlchemy URL works, e.g. postgresql://user:pw@host/autonav.
+    database_url: str | None = None
+    save_maps: bool = True  # save the map of every run (data/maps/run_<id>.npz) when it ends
 
 
 class SourceSettings(BaseModel):
     type: SourceType = "synthetic"
     path: str | None = None  # video file, image folder or TUM sequence folder (relative to data_dir)
     index: int = 0  # webcam index
+    url: str | None = None  # network camera, e.g. phone IP Webcam app: http://192.168.1.5:8080/video
     camera: str = "synthetic"  # camera profile name in config/cameras
     loop: bool = False
     realtime: bool = True  # play files at their own frame rate (False = as fast as possible)
@@ -138,6 +143,25 @@ class Settings(BaseSettings):
     @property
     def upload_dir(self) -> Path:
         return self.data_dir / "uploads"
+
+    @property
+    def maps_dir(self) -> Path:
+        return self.data_dir / "maps"
+
+    @property
+    def runs_dir(self) -> Path:
+        return self.data_dir / "runs"
+
+    @property
+    def database_url_resolved(self) -> str:
+        """Default: an SQLite file in the data folder; relative SQLite paths are relative to the backend folder."""
+        url = self.server.database_url
+        prefix = "sqlite:///"
+        if not url:
+            return prefix + (self.data_dir / "autonav.db").as_posix()
+        if url.startswith(prefix) and not Path(url[len(prefix) :]).is_absolute():
+            return prefix + (BASE_DIR / url[len(prefix) :]).resolve().as_posix()
+        return url
 
 
 def available_cameras() -> list[str]:

@@ -23,6 +23,11 @@ Author: Meet Gupta
 * **Loop closure**: recognises revisited places (ORB bag of words), measures the
   drift with a Sim3 (including scale), merges the map and corrects the whole
   trajectory (Sim3 pose graph + global BA).
+* **Run history (database)**: every session is saved in SQLite with its numbers,
+  detected people, map and trajectory; a **Runs** page lists them, and any saved
+  **map can be loaded again** (the SLAM then finds itself in it).
+* **Stop button** (camera off, map kept and saved), a **camera picker** for the
+  computer's cameras, and a **Phone** source to use a phone's back camera over Wi-Fi.
 * Comes with a **synthetic textured room** that has exact ground truth, so it can
   be tested and demonstrated without a camera.
 
@@ -78,6 +83,34 @@ the container, so use the demo room, a dataset or an uploaded video there.
    map can initialise. Without calibration, `webcam_default` guesses a
    60° field of view: it works, but pose and scale are approximate.
 
+## Using your phone's back camera
+
+SLAM works best when the camera moves around a room, so a phone you carry is
+ideal. One-time setup (about 2 minutes):
+
+1. Install **IP Webcam** (Android, free) from the Play Store.
+2. Open it, scroll down and tap **Start server**. It shows an address like
+   `http://192.168.1.5:8080`.
+3. Keep the phone and the computer on the **same Wi-Fi**.
+4. In the dashboard choose **Phone**, paste that address, press **Start**.
+
+Any network camera with an MJPEG/RTSP stream works the same way (`http://...`
+or `rtsp://...`). Without calibrating the phone, choose `webcam_default`; for
+better accuracy, calibrate it (photos of a checkerboard + `calibrate_camera.py --images`).
+
+## Runs, saved maps and the database
+
+* Every **Start** creates a run; **Stop**, switching source or the end of a video
+  closes it and saves its map (`backend/data/maps/run_<id>.npz`) and trajectory
+  (`backend/data/runs/`).
+* The **Runs** page shows all runs (frames, % tracked, keyframes, points, loops,
+  people seen, accuracy when ground truth exists). Buttons: load map, detections,
+  download trajectory, delete.
+* **Load map**: start the same camera, then press load on an old run, and point the
+  camera at a place from that map: it relocalises and keeps extending the old map.
+* The database is one SQLite file, `backend/data/autonav.db` (nothing to install).
+  To use PostgreSQL instead, set `AUTONAV_SERVER__DATABASE_URL=postgresql://...`.
+
 ## Datasets and evaluation
 
 ```powershell
@@ -96,8 +129,8 @@ Add `--no-loop` to `run_slam.py` to compare with loop closing switched off. `run
 
 ```powershell
 cd backend
-..\myenv\Scripts\python -m pytest -m "not slow"   # 32 unit tests, ~10 s
-..\myenv\Scripts\python -m pytest -m slow         # full SLAM runs on rendered images (room + 40 m loop) vs ground truth
+..\myenv\Scripts\python -m pytest -m "not slow"   # 34 unit tests, ~15 s
+..\myenv\Scripts\python -m pytest -m slow         # 4 full runs: room, 40 m loop, map save/load, run history through the API
 ..\myenv\Scripts\python -m ruff check autonav tests scripts
 cd ..\frontend; npm run lint; npm run build
 ```

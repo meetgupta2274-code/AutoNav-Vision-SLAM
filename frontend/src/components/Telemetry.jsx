@@ -4,12 +4,14 @@ const STATE_STYLE = {
   OK: 'text-emerald-400 bg-emerald-400/10 border-emerald-400/30',
   LOST: 'text-rose-400 bg-rose-400/10 border-rose-400/30',
   NOT_INITIALIZED: 'text-amber-300 bg-amber-300/10 border-amber-300/30',
+  STOPPED: 'text-gray-300 bg-white/5 border-white/20',
 }
 
 const STATE_HELP = {
   OK: 'Camera pose is being tracked against the map.',
   LOST: 'Tracking lost - move back to a place seen before to relocalise.',
   NOT_INITIALIZED: 'Move the camera sideways (not just rotate) to build the first map.',
+  STOPPED: 'Stopped. The map below is the last one; it was saved with the run (see Runs).',
 }
 
 function Metric({ icon: Icon, label, value, color }) {
@@ -30,7 +32,7 @@ export default function Telemetry({ data }) {
   const slam = data?.slam || {}
   const nav = data?.navigation || {}
   const perception = data?.perception || {}
-  const state = slam.state || 'NOT_INITIALIZED'
+  const state = data?.stopped ? 'STOPPED' : slam.state || 'NOT_INITIALIZED'
   const pos = slam.position
   const ypr = slam.orientation_ypr_deg
 

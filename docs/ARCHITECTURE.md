@@ -69,12 +69,14 @@ backend/
       sim3.py          similarity transforms and the robust Sim3 solver
       pose_graph.py    Sim3 pose-graph optimisation
       loop_closing.py  loop detection, verification and correction
+      persistence.py   save a map to one file and load it back
       system.py        tracking state machine; the public SlamSystem API
     perception/      YOLO detector, dynamic mask, 3-D localisation of people
     planning/        occupancy grid, A*, target scoring (Navigator)
     pipeline/        frame sources + the processing thread
     viz/             overlay drawing
     sim/             synthetic textured room with exact ground truth
+    storage/         SQLite database (SQLAlchemy): runs, detections, uploads
     api/             FastAPI app and request schemas
     config.py        typed settings (YAML + environment variables)
   config/            default.yaml, camera profiles (cameras/*.yaml), ORB vocabulary (vocabulary/orb_vocab.npz)
@@ -257,10 +259,40 @@ an SVD (`geometry.orthonormalize`). There is a unit test for it.
 | POST / DELETE | `/api/navigation/goal` | set / clear a manual goal |
 | WS | `/ws/telemetry` | telemetry at 10 Hz |
 | WS | `/ws/map` | map snapshot when it changes (≤ 2 Hz) |
+| POST | `/api/stop` | stop processing, release the camera, save the run |
+| GET | `/api/devices` | cameras on this computer |
+| GET | `/api/runs`, `/api/runs/{id}` | run history |
+| GET | `/api/runs/{id}/detections`, `/api/runs/{id}/trajectory` | what a run saw / where it went |
+| POST | `/api/runs/{id}/load_map` | load that run's map into the running SLAM |
+| DELETE | `/api/runs/{id}` | delete a run with its map and trajectory |
 
 Interactive docs: `http://localhost:8000/docs`.
 
-## 8. Configuration
+## 8. Storage: database and saved maps
+
+**Database** (`autonav/storage/db.py`, SQLAlchemy 2, SQLite file `data/autonav.db`
+by default; any SQLAlchemy URL such as PostgreSQL works too):
+
+| Table | One row per | Main columns |
+|---|---|---|
+| `runs` | session (Start → Stop / switch / end of video) | source, camera, start/end, status, frames, tracked frames, keyframes, points, loops, resets, distance, ATE, map file, trajectory file, loaded map |
+| `detections` | target seen (at most every 2 s per tracked person) | run, time, track id, label, confidence, x/y/z in the map |
+| `uploads` | uploaded video | original name, stored (random) name, size, camera |
+
+The database holds *facts about* runs; big data stays in files. The pipeline
+writes a run's numbers every 5 s and on close. Runs still marked "running" at
+start-up (after a crash) become "interrupted". SQLite runs in WAL mode so the API
+can read while the pipeline writes.
+
+**Saved maps** (`autonav/slam/persistence.py`): keyframes (pose, keypoints,
+descriptors, which point each keypoint sees) and map points (position,
+descriptor, colour) in one compressed `.npz` (~0.1 MB per keyframe), plus the
+camera. Loading checks that the camera matches, rebuilds the observations and the
+place-recognition database, and puts the SLAM in LOST. Relocalisation then uses
+place recognition (bag of words) to pick candidate keyframes and PnP to find the
+pose; a loaded map is never reset automatically.
+
+## 8b. Configuration
 
 `backend/config/default.yaml`, overridable by environment variables with the
 prefix `AUTONAV_` and `__` for nesting, e.g. `AUTONAV_SOURCE__TYPE=webcam`,
@@ -269,13 +301,15 @@ Another file can be used with `AUTONAV_CONFIG=path/to/file.yaml`.
 
 ## 9. Testing and evaluation
 
-* `pytest -m "not slow"` — 32 unit tests: geometry, matching, both optimisers
+* `pytest -m "not slow"` — 34 unit tests: geometry, matching, both optimisers
   (with outliers), initialisation (pure rotation refused, mirrored start never
   chosen), Sim3 solver, pose graph, place recognition, A*, the occupancy grid,
   the person localiser, config and the API (upload validation, path traversal).
 * `pytest -m slow` — two full runs on rendered images: 110 frames of the room
   (ATE < 2 % of the path) and 1.1 laps of the 40 m corridor (the loop must be
-  found, no resets, ATE < 6 cm; it is about 9 cm without loop closing).
+  found, no resets, ATE < 6 cm; it is about 9 cm without loop closing), a map
+  save + reload with relocalisation, and a whole run through the API (record,
+  save map, load it into a new run, stop, delete).
 * `scripts/run_slam.py` + `scripts/evaluate_trajectory.py` — the standard
   metrics (ATE RMSE after Sim(3) alignment, RPE over 1 s) on TUM RGB-D or the
   rendered room.

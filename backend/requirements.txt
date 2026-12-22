@@ -5,6 +5,7 @@ python-multipart>=0.0.9
 pydantic>=2.6
 pydantic-settings>=2.3
 PyYAML>=6.0
+SQLAlchemy>=2.0       # run history database (SQLite by default)
 numpy>=1.26
 scipy>=1.11
 opencv-python>=4.9

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-export default function VideoFeed({ src, source }) {
+export default function VideoFeed({ src, source, stopped }) {
   const [failed, setFailed] = useState(false)
 
   return (
@@ -12,12 +12,20 @@ export default function VideoFeed({ src, source }) {
         </h2>
         {source && (
           <div className="text-xs font-mono bg-black/40 px-3 py-1 rounded border border-white/10">
-            {source.type}{source.path ? ` · ${source.path}` : ''}{source.finished ? ' · finished' : ''}
+            {source.type}{source.path ? ` · ${source.path}` : ''}{source.url ? ` · ${source.url}` : ''}{source.type === 'webcam' ? ` · camera ${source.index}` : ''}{source.connected === false ? ' · reconnecting...' : ''}{source.finished ? ' · finished' : ''}
           </div>
         )}
       </div>
 
-      <div className="flex-grow flex items-center justify-center bg-black/50 min-h-[300px]">
+      <div className="flex-grow flex items-center justify-center bg-black/50 min-h-[300px] relative">
+        {stopped && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/60 text-center">
+            <div>
+              <div className="text-lg font-semibold text-gray-200">Stopped</div>
+              <div className="text-xs text-gray-400 mt-1">Camera off. The map is kept and saved - see Runs. Press Start to continue.</div>
+            </div>
+          </div>
+        )}
         {failed ? (
           <div className="text-gray-400 text-sm text-center p-6">
             No video from the backend.<br />Is it running on port 8000?
