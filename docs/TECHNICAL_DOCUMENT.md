@@ -500,7 +500,7 @@ variable with the prefix `AUTONAV_` and `__` for nesting, for example
 | | `data_dir` | `data` | The only folder the API may read media from |
 | | `max_upload_mb`, `keep_uploads` | `500`, `5` | Upload size limit and how many uploads to keep |
 | | `autostart` | `true` | Start the pipeline with the server |
-| | `database_url` | SQLite file `data/autonav.db` | Any SQLAlchemy URL |
+| | `database_url` | SQLite file `data/autonav.db` | Any SQLAlchemy URL (only SQLite is tested) |
 | | `save_maps` | `true` | Save every run's map when it ends |
 | `source` | `type` | `synthetic` | `synthetic`, `webcam`, `ip`, `video`, `images`, `tum` |
 | | `camera` | `synthetic` | Camera profile in `config/cameras/` |
@@ -533,8 +533,10 @@ variable with the prefix `AUTONAV_` and `__` for nesting, for example
 
 ### 10.1 Database (`storage/db.py`)
 
-SQLAlchemy 2, SQLite file `data/autonav.db` by default (any SQLAlchemy URL, such as
-PostgreSQL, works too). SQLite runs in **WAL mode** so the API can read while the
+SQLAlchemy 2, SQLite file `data/autonav.db` by default. Other SQLAlchemy databases such
+as PostgreSQL are supported in the code (the SQLite-only settings are skipped for them)
+but **not tested yet**, and they need a driver (for example `psycopg`) that is not in
+`requirements.txt`. SQLite runs in **WAL mode** so the API can read while the
 pipeline writes, with **foreign keys on** so deleting a run deletes its detections.
 
 | Table | One row per | Main columns |
@@ -648,8 +650,10 @@ logs) and the frontend (port 8080), which waits until the backend is healthy.
 |---|---|
 | Development of all features | **Done** |
 | Automated tests (38) and CI | **Done**, green on every push |
-| Docker images, Compose, nginx proxy, health check, JSON logs | **Done**, built in CI |
-| Local deployment (Windows, Docker) | **Done** and used daily |
+| Docker images, Compose, nginx proxy, health check, JSON logs | **Written**; CI builds both images on every push |
+| Local run on Windows (Python backend + Vite dashboard) | **Done** and tested |
+| Local run in Docker (`docker compose up`) | **Not tested yet** (Docker is not installed on the development laptop; CI builds the images but does not start them) |
+| PostgreSQL instead of SQLite | **Not tested yet** (supported in the code, needs a driver) |
 | Public cloud deployment | **Pending** |
 
 ### 13.2 Why cloud deployment is not done now
@@ -696,7 +700,7 @@ anyone. The reasons, in order of weight:
 | 2 | **Access control**: owner login or API key for control endpoints, read-only viewer mode for everyone else, rate limits, lower upload limit |
 | 3 | **Server**: one cloud VM (2 vCPU, 8 GB RAM, Ubuntu), Docker + Compose, `git clone`, `docker compose up -d` |
 | 4 | **HTTPS**: a domain + a TLS certificate (Let's Encrypt) in front of nginx; CORS set to that domain |
-| 5 | **Data**: `backend/data` on a persistent disk with snapshots (or PostgreSQL via `AUTONAV_SERVER__DATABASE_URL`) |
+| 5 | **Data**: `backend/data` on a persistent disk with snapshots (or PostgreSQL via `AUTONAV_SERVER__DATABASE_URL`, after adding a driver and testing it) |
 | 6 | **Operations**: JSON logs to the cloud log service, the existing health check for restarts, budget alerts, stop the VM when not demonstrating |
 | 7 | **CD**: build images in CI, push to a registry, pull on the server |
 

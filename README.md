@@ -10,7 +10,7 @@ loop closure, A\* navigation on the SLAM map, a run-history database and a live 
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![OpenCV](https://img.shields.io/badge/OpenCV-4.x-5C3EE8?logo=opencv&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-images%20built%20in%20CI-2496ED?logo=docker&logoColor=white)
 
 **1.0 cm ATE on TUM RGB-D fr1_xyz** · **loop closure cuts drift 9.3 → 3.6 cm on a 40 m loop** · **38 automated tests in CI**
 
@@ -121,7 +121,7 @@ user action through the system.
 | SLAM core | Python 3.12, OpenCV 4 (ORB, RANSAC, PnP), NumPy, SciPy (rotations, KD-trees, linear algebra) |
 | Perception | Ultralytics **YOLO11n**, ByteTrack (`lap`), PyTorch (CPU) |
 | Backend | **FastAPI**, Uvicorn, Pydantic v2, pydantic-settings, MJPEG streaming, WebSockets |
-| Database | **SQLAlchemy 2** on **SQLite** (WAL mode); any SQLAlchemy URL (e.g. PostgreSQL) via config |
+| Database | **SQLAlchemy 2** on **SQLite** (WAL mode). Other databases such as PostgreSQL are supported in the code but not tested yet |
 | Frontend | **React 19**, Vite 5, Tailwind CSS, **three.js** (`@react-three/fiber`, `drei`), lucide icons |
 | Quality | pytest, ruff, ESLint, GitHub Actions |
 | Delivery | Docker (CPU PyTorch image, non-root user, health check), nginx reverse proxy, Docker Compose |
@@ -182,6 +182,9 @@ docker compose up --build
 Dashboard on **http://localhost:8080**. nginx serves the dashboard and forwards API,
 video and WebSocket traffic to the backend. Docker Desktop cannot pass a local webcam
 into a container, so use the demo room, a dataset, an uploaded video or a phone stream.
+
+> **Status:** CI builds both images on every push, but a full `docker compose up` run
+> has not been tested yet. The tested way to run the project is the local setup above.
 
 ## Usage
 
@@ -268,7 +271,7 @@ nesting):
 $env:AUTONAV_SOURCE__TYPE = "webcam"
 $env:AUTONAV_PERCEPTION__ENABLED = "false"
 $env:AUTONAV_SLAM__N_FEATURES = "2000"
-$env:AUTONAV_SERVER__DATABASE_URL = "postgresql://user:pass@host/autonav"
+$env:AUTONAV_LOGGING__JSON_FORMAT = "true"
 ```
 
 The full list of settings is in the
@@ -328,8 +331,9 @@ Every file is described in the
 
 ## Deployment status
 
-**Cloud deployment is pending, on purpose.** The project is already container-ready:
-Docker images, nginx reverse proxy, health check, JSON logs, and a Docker build in CI.
+**Cloud deployment is pending, on purpose.** The container setup is written (Docker
+images, nginx reverse proxy, health check, JSON logs) and CI builds the images on every
+push; a full container run is still to be tested.
 It is not hosted publicly yet for these reasons:
 
 - **Compute cost.** YOLO + SLAM need about 2 vCPU and 4–8 GB RAM to run smoothly. A
