@@ -123,6 +123,7 @@ The [end-to-end flow document](END_TO_END_FLOW.md) follows each of these paths s
 | `README.md` | Project overview, results, setup, usage |
 | `docs/TECHNICAL_DOCUMENT.md` | This document |
 | `docs/END_TO_END_FLOW.md` | Step-by-step flows: start-up, one frame, each user action, shutdown |
+| `docs/images/` | README screenshots (taken from the running dashboard) and accuracy plots (made with `scripts/evaluate_trajectory.py --plot`) |
 | `docker-compose.yml` | Runs backend + frontend (nginx) together; dashboard on port 8080 |
 | `run.bat` | Windows one-click start: opens the backend and the dashboard in two windows |
 | `.github/workflows/ci.yml` | GitHub Actions: backend lint + tests, frontend lint + build, Docker build |
